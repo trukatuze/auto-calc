@@ -13,6 +13,7 @@ const CITY_UA = {
 };
 
 const OPTIONS = {
+  auction: Lot.AUCTIONS,
   doc: [['title', 'Title', 'Clean, Salvage або Rebuilt'], ['bill_of_sale', 'Bill of Sale', 'договір продажу'], ['parts_only', 'Parts Only', 'лише на запчастини'], ['junk', 'Junk, Scrap', 'на брухт'], ['destruction', 'Certificate of Destruction', 'на знищення'], ['non_repairable', 'Non-repairable', 'не підлягає ремонту'], ['unknown', 'Інший або не знаю', 'його треба перевірити']],
   type: [['Car', 'Легкове', 'седан, хетчбек'], ['SUV', 'SUV', 'кросовер'], ['PickupStd', 'Пікап', 'звичайний'], ['Pickup', 'Oversize', 'великий пікап, фургон'], ['Motorcycle', 'Мото', '']],
   fuel: [['petrol', 'Бензин', ''], ['diesel', 'Дизель', ''], ['hybrid', 'Гібрид', ''], ['electric', 'Електро', '']],
@@ -60,7 +61,7 @@ function findPlaces(text) {
 }
 
 // ---------- Стан ----------
-const state = { place: null };
+const state = { place: null, lot: null }; // lot: { auction, number } знайденого лота
 const nbu = { usd: 38.5, eur: 42, live: false }; // запасний курс, як у чинному калькуляторі
 const chosen = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || '';
 const number = (id) => { const n = parseFloat($(id).value.replace(/[\s\u00a0]/g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
@@ -147,6 +148,7 @@ function render() {
 const FIELDS = ['doc', 'type', 'fuel', 'damage', 'battery', 'destination'];
 function save(car) {
   const q = new URLSearchParams();
+  if (state.lot) { q.set('auction', state.lot.auction); q.set('lot', state.lot.number); }
   if (car.place) q.set('place', car.place.key);
   FIELDS.concat('year', 'volume', 'bid').forEach((f) => car[f] && q.set(f, car[f]));
   if (car.flags.length) q.set('flags', car.flags.join('.'));
@@ -156,6 +158,12 @@ function save(car) {
 }
 function load() {
   const q = new URLSearchParams(location.hash.slice(1));
+  const known = Lot.AUCTIONS.some(([id]) => id === q.get('auction')) && /^\d{6,14}$/.test(q.get('lot') || '');
+  state.lot = known ? { auction: q.get('auction'), number: q.get('lot') } : null;
+  document.querySelectorAll('input[name="auction"]').forEach((i) => { i.checked = known && i.value === state.lot.auction; });
+  $('lot').value = known ? state.lot.number : '';
+  $('lotFound').hidden = true;
+  $('lotNote').textContent = '';
   state.place = PLACES.find((p) => p.key === q.get('place')) || null;
   $('place').value = state.place ? placeLabel(state.place) : '';
   FIELDS.forEach((f) => document.querySelectorAll(`input[name="${f}"]`).forEach((i) => { i.checked = i.value === q.get(f); }));
@@ -172,6 +180,7 @@ function summary(car, status, reasons, price) {
   const label = (name) => (OPTIONS[name].find(([id]) => id === car[name]) || [])[1];
   return [
     `EM Shipping: ${VERDICT[status]}`,
+    state.lot ? `Лот ${Lot.AUCTIONS.find(([id]) => id === state.lot.auction)[1]} ${state.lot.number}${Lot.live ? '' : ' (демо, вигаданий)'}` : '',
     [car.place && placeLabel(car.place), label('doc'), [label('type'), label('fuel'), car.year || ''].filter(Boolean).join(' '), car.bid ? `ставка ${money(car.bid)}` : ''].filter(Boolean).join('; '),
     price ? `Усього: ${money(price.total)}` : '',
     ...(status === 'ok' ? [] : reasons)
@@ -187,6 +196,68 @@ $('share').onclick = async () => {
     if (e.name !== 'AbortError') $('shareNote').textContent = 'Не вдалося скопіювати. Скопіюйте адресу сторінки: розрахунок збережено в ній.';
   }
 };
+
+// ---------- Пошук за номером лота ----------
+const LOT_ROWS = [['place', 'Майданчик'], ['doc', 'Документ'], ['year', 'Рік'], ['type', 'Тип авто'], ['fuel', 'Пальне'], ['volume', "Об'єм двигуна"], ['damage', 'Пошкодження']];
+const LOT_ERRORS = {
+  missing: 'Не знайшли такого лота. Перевірте номер і аукціон або заповніть анкету нижче самі.',
+  offline: 'Дані з аукціону зараз недоступні. Заповніть анкету нижче самі, розрахунок працює й так.'
+};
+const setRadio = (name, value) => document.querySelectorAll(`input[name="${name}"]`).forEach((i) => { i.checked = i.value === value; });
+async function findLot() {
+  const auction = chosen('auction'), number = $('lot').value.replace(/[\s-]/g, '');
+  $('lotFound').hidden = true;
+  $('lotNote').textContent = !auction ? 'Оберіть аукціон.' : !/^\d{6,14}$/.test(number) ? 'Введіть номер лота: лише цифри, без посилання.' : '';
+  if ($('lotNote').textContent) return;
+  const ask = state.ask = {}; // відповідь на попередній запит уже не потрібна
+  $('lotFind').disabled = true;
+  $('lotFind').textContent = 'Шукаємо…';
+  try {
+    const found = Lot.toForm(await Lot.find(auction, number), auction, PLACES);
+    if (state.ask === ask) fillFromLot(found, { auction, number });
+  } catch (e) {
+    if (!LOT_ERRORS[e.message]) console.error('Лот не підставився', e);
+    if (state.ask === ask) $('lotNote').textContent = LOT_ERRORS[e.message] || LOT_ERRORS.offline;
+  } finally {
+    if (state.ask === ask) { $('lotFind').disabled = false; $('lotFind').textContent = 'Знайти'; }
+  }
+}
+function fillFromLot({ title, vin, finished, unclearRun, raw, fields }, lot) {
+  state.lot = lot;
+  state.place = fields.place;
+  $('place').value = fields.place ? placeLabel(fields.place) : '';
+  // Дані попереднього авто стираємо повністю, щоб вони не змішалися з новими.
+  ['doc', 'type', 'fuel', 'damage'].forEach((f) => setRadio(f, fields[f]));
+  setRadio('battery', '');
+  state.electric = fields.fuel === 'electric';
+  $('year').value = fields.year || '';
+  if ($('year').selectedIndex < 0) $('year').value = '';
+  $('volume').value = fields.volume || '';
+  document.querySelectorAll('#flags input').forEach((i) => { i.checked = fields.flags.includes(i.value); });
+  document.querySelector('details').open = fields.flags.length > 0;
+
+  const shown = (f) => f === 'place' ? fields.place && placeLabel(fields.place) : f === 'volume' ? fields.volume && `${fields.volume} см³` : f === 'year' ? $('year').value : (OPTIONS[f].find(([id]) => id === fields[f]) || [])[1];
+  $('lotTitle').textContent = [title || 'Авто знайдено', vin && `VIN ${vin}`].filter(Boolean).join(', ');
+  $('lotCheck').textContent = [
+    finished ? 'Торги за цим лотом уже завершилися.' : '',
+    'Звірте з лотом, найперше двигун і документ. Помилку виправте в анкеті нижче.',
+    unclearRun ? 'Аукціон не вказав, чи заводиться авто.' : ''
+  ].filter(Boolean).join(' ');
+  $('lotRows').replaceChildren(...LOT_ROWS.map(([f, label]) => {
+    if (f === 'volume' && fields.fuel === 'electric') label = 'Батарея';
+    const row = document.createElement('div'), dd = document.createElement('dd');
+    const value = shown(f);
+    dd.textContent = value || 'вкажіть самі';
+    if (!value) dd.className = 'todo';
+    if (raw[f] && raw[f] !== value) dd.append(Object.assign(document.createElement('small'), { textContent: `у лоті: ${raw[f]}` }));
+    row.append(Object.assign(document.createElement('dt'), { textContent: label }), dd);
+    return row;
+  }));
+  $('lotFound').hidden = false;
+  render();
+}
+$('lotFind').onclick = findLot;
+$('lot').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); findLot(); } };
 
 // ---------- Вибір майданчика ----------
 const placeLabel = (p) => `${p.name}, ${p.state} (${p.auction})`;
@@ -233,6 +304,13 @@ document.querySelectorAll('[data-name]').forEach((box) => {
     return label;
   }));
 });
+$('lotBox').hidden = !Lot.live && !new URLSearchParams(location.search).has('lot-demo');
+$('lotDemo').hidden = Lot.live;
+$('lotSamples').replaceChildren(...Lot.DEMO.map(({ auction, record }) => {
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'plain', textContent: `${record.make} ${record.model}` });
+  b.onclick = () => { setRadio('auction', auction); $('lot').value = record.lot_number; findLot(); };
+  return b;
+}));
 $('flags').replaceChildren(...FLAGS.map(([value, text]) => {
   const label = document.createElement('label');
   label.append(Object.assign(document.createElement('input'), { type: 'checkbox', value }), Object.assign(document.createElement('span'), { textContent: text }));
@@ -251,7 +329,7 @@ $('form').addEventListener('change', (e) => {
   if (e.target.id !== 'place') render();
 });
 $('volume').oninput = $('bid').oninput = render;
-$('restart').onclick = () => { history.replaceState(null, '', location.pathname); start(); scrollTo(0, 0); };
+$('restart').onclick = () => { history.replaceState(null, '', location.pathname + location.search); start(); scrollTo(0, 0); };
 window.addEventListener('hashchange', () => { if (location.hash !== '#result') start(); });
 $('bar').onclick = (e) => { e.preventDefault(); $('result').scrollIntoView(); };
 

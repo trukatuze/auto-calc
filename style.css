@@ -61,3 +61,9 @@ h2:has(+ input) { margin-bottom:10px; }
 .bar.seen { visibility:hidden; }
 h3 { margin:18px 0 2px; font-size:16px; }
 #telegram + .action { margin-top:16px; } #telegram:not([hidden]) + .action { margin-top:8px; background:none; color:var(--ink); border:2px solid var(--ink); }
+.lot { border:2px solid var(--line); border-radius:16px; padding:18px; }
+.auctions { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.find { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:10px; }
+.go { min-width:116px; min-height:52px; padding:0 18px; border:0; border-radius:12px; background:var(--blue); color:var(--ink); font:inherit; font-weight:700; cursor:pointer; } .go:disabled { opacity:.6; cursor:default; }
+.demo { margin-top:12px; font-size:15px; color:var(--soft); } .demo p { margin:0; } #lotSamples { display:flex; flex-wrap:wrap; gap:0 18px; } #lotSamples .plain { margin:0; padding:0; }
+#lotFound dl div { align-items:flex-start; } #lotFound dl { border-color:var(--line); } #lotFound dt { color:var(--soft); } #lotFound dd { text-align:right; white-space:normal; font-weight:600; } #lotFound dd small { display:block; color:var(--soft); font-weight:400; font-size:14px; } #lotFound .todo { color:#fcd34d; }
