@@ -72,6 +72,7 @@ function readVolume(engine) {
   return litres > 0 ? Math.round(litres * 1000) : 0;
 }
 
+const isRecalled = (title, year) => RECALL.some(([re, from, to]) => re.test(title) && year >= from && year <= to);
 const RECALL = [[/hyundai.*santa fe/i, 2019, 2023], [/hyundai.*santa cruz/i, 2022, 2023], [/kia.*carnival/i, 2022, 2023]];
 
 /* Повертає { title, vin, finished, unclearRun, raw, fields }.
@@ -88,7 +89,7 @@ function toForm(lot, auction, places) {
   const flags = [];
   if (/STATIONARY|WON'?T START|DOES NOT START/.test(run)) flags.push('norun');
   if (doc.is_pending) flags.push('pending');
-  if (RECALL.some(([re, from, to]) => re.test(title) && year >= from && year <= to)) flags.push('recall');
+  if (isRecalled(title, year)) flags.push('recall');
   return {
     title: name, vin: lot.vin || '',
     finished: (lot.auction || {}).state === 'finished',
@@ -130,6 +131,6 @@ async function find(auction, number) {
   return data;
 }
 
-const api = { find, toForm, findYard, AUCTIONS, DEMO, live: !!LOT_SOURCE };
+const api = { find, toForm, findYard, readType, isRecalled, AUCTIONS, DEMO, live: !!LOT_SOURCE };
 if (typeof module !== 'undefined') module.exports = api; else root.Lot = api;
 })(this);
